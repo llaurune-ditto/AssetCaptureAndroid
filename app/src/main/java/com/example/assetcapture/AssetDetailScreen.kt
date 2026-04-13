@@ -1,0 +1,151 @@
+package live.ditto.assetcapture
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AssetDetailScreen(assetId: String, onDismiss: () -> Unit) {
+    val context      = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val assets by AssetDittoManager.assets.collectAsState()
+    val asset = assets.find { it.id == assetId } ?: return
+
+    var nsn               by remember { mutableStateOf(asset.nsn) }
+    var selectedCondition by remember { mutableIntStateOf(Condition.all.indexOfFirst { it.label == asset.condition }.coerceAtLeast(0)) }
+    var notes             by remember { mutableStateOf(asset.notes) }
+    var capturedImages    by remember { mutableStateOf(asset.photos) }
+    var showSourceDialog  by remember { mutableStateOf(false) }
+    var pendingPhotoUri   by remember { mutableStateOf<Uri?>(null) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) pendingPhotoUri?.let { capturedImages = capturedImages + it.toBitmap(context) }
+    }
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { capturedImages = capturedImages + it.toBitmap(context) }
+    }
+
+    fun launchCamera() {
+        val file = context.createImageFile()
+        val uri  = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        pendingPhotoUri = uri
+        cameraLauncher.launch(uri)
+    }
+
+    if (showSourceDialog) {
+        AlertDialog(
+            onDismissRequest = { showSourceDialog = false },
+            title   = { Text("Add Photo") },
+            text    = {
+                Column {
+                    TextButton(onClick = { showSourceDialog = false; launchCamera() }, Modifier.fillMaxWidth()) {
+                        Text("Take Photo")
+                    }
+                    TextButton(onClick = { showSourceDialog = false
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest.Builder()
+                                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                .build()
+                        )
+                    },
+                        Modifier.fillMaxWidth()) {
+                        Text("Choose from Library")
+                    }
+                }
+            },
+            confirmButton  = {},
+            dismissButton  = { TextButton(onClick = { showSourceDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (asset.nsn.isEmpty()) "Asset" else asset.nsn) },
+                navigationIcon = { TextButton(onClick = onDismiss) { Text("Back") } },
+                actions = {
+                    TextButton(onClick = {
+                        val updated = asset.copy(
+                            nsn = nsn,
+                            condition = Condition.all[selectedCondition].label,
+                            notes = notes
+                        )
+                        AssetDittoManager.updateAsset(updated, capturedImages)
+                        onDismiss()
+                    }) { Text("Save", fontWeight = FontWeight.Bold) }
+                }
+            )
+        }
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+        ) {
+            Spacer(Modifier.height(24.dp))
+            SectionLabel("PHOTOS")
+            Spacer(Modifier.height(8.dp))
+            PhotoSection(
+                images        = capturedImages,
+                onAddPhoto    = { if (capturedImages.size < 4) showSourceDialog = true },
+                onRemovePhoto = { i -> capturedImages = capturedImages.toMutableList().also { it.removeAt(i) } }
+            )
+            Spacer(Modifier.height(28.dp))
+            SectionLabel("NSN / LSN")
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = nsn,
+                onValueChange = { nsn = it.uppercase() },
+                textStyle     = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 16.sp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier.fillMaxWidth(), singleLine = true
+            )
+            Spacer(Modifier.height(28.dp))
+            SectionLabel("CONDITION")
+            Spacer(Modifier.height(8.dp))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                Condition.all.forEachIndexed { i, cond ->
+                    SegmentedButton(
+                        selected = selectedCondition == i,
+                        onClick  = { selectedCondition = i },
+                        shape    = SegmentedButtonDefaults.itemShape(i, Condition.all.size),
+                        label    = { Text(cond.label) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            SectionLabel("NOTES")
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                placeholder   = { Text("Optional") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                modifier = Modifier.fillMaxWidth(), singleLine = true
+            )
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
