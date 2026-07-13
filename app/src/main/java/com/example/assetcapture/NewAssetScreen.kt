@@ -1,5 +1,7 @@
 package live.ditto.assetcapture
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.result.PickVisualMediaRequest
 import android.graphics.Bitmap
 import android.net.Uri
@@ -23,6 +25,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,18 +42,39 @@ fun NewAssetScreen(onDismiss: () -> Unit) {
     var showSourceDialog  by remember { mutableStateOf(false) }
     var pendingPhotoUri   by remember { mutableStateOf<Uri?>(null) }
 
+    // Fill NSN field when a barcode is scanned
+    val lastScan by AssetDittoManager.lastScan.collectAsState()
+    LaunchedEffect(lastScan) {
+        lastScan?.let { nsn = it; AssetDittoManager.lastScan.value = null }
+    }
+
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok) pendingPhotoUri?.let { capturedImages = capturedImages + it.toBitmap(context) }
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri?.let { capturedImages = capturedImages + it.toBitmap(context) }
     }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val file = context.createImageFile()
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            pendingPhotoUri = uri
+            cameraLauncher.launch(uri)
+        }
+    }
 
     fun launchCamera() {
-        val file = context.createImageFile()
-        val uri  = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        pendingPhotoUri = uri
-        cameraLauncher.launch(uri)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
+            == PackageManager.PERMISSION_GRANTED) {
+            val file = context.createImageFile()
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            pendingPhotoUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
     }
 
     if (showSourceDialog) {
@@ -111,8 +135,8 @@ fun NewAssetScreen(onDismiss: () -> Unit) {
             SectionLabel("PHOTOS")
             Spacer(Modifier.height(8.dp))
             PhotoSection(
-                images       = capturedImages,
-                onAddPhoto   = { if (capturedImages.size < 4) showSourceDialog = true },
+                images        = capturedImages,
+                onAddPhoto    = { if (capturedImages.size < 4) showSourceDialog = true },
                 onRemovePhoto = { i -> capturedImages = capturedImages.toMutableList().also { it.removeAt(i) } }
             )
             Spacer(Modifier.height(28.dp))
@@ -121,7 +145,7 @@ fun NewAssetScreen(onDismiss: () -> Unit) {
             OutlinedTextField(
                 value = nsn,
                 onValueChange = { nsn = it.uppercase() },
-                placeholder   = { Text("e.g. 1005-01-234-5678") },
+                placeholder   = { Text("Scan barcode or type manually") },
                 textStyle     = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 16.sp),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),

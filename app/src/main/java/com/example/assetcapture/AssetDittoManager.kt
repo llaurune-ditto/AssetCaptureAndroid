@@ -16,15 +16,18 @@ import live.ditto.transports.DittoTransportConfig
 
 
 object AssetDittoManager {
-    private const val APP_ID           = "2e9a634e-58fc-4919-b606-33a78369fbb9"
-    private const val AUTH_TOKEN       = "2ad65b9f-cc49-4eb8-85ae-c548cd017b02"
-    private const val AUTH_URL         = "https://6b1b5999.cloud.dittolive.app"
+    private const val APP_ID     = "2e9a634e-58fc-4919-b606-33a78369fbb9"
+    private const val AUTH_TOKEN = "2ad65b9f-cc49-4eb8-85ae-c548cd017b02"
+    private const val AUTH_URL   = "https://6b1b5999.cloud.dittolive.app"
 
     var ditto: Ditto? = null
         private set
 
     private val _assets = MutableStateFlow<List<Asset>>(emptyList())
     val assets: StateFlow<List<Asset>> = _assets
+
+    // Scan result — NewAssetScreen observes this and clears it after consuming
+    val lastScan = MutableStateFlow<String?>(null)
 
     private var subscription: DittoSyncSubscription? = null
     private var observer: DittoStoreObserver? = null
@@ -34,12 +37,6 @@ object AssetDittoManager {
         if (ditto != null) return
         DittoLogger.minimumLogLevel = DittoLogLevel.DEBUG
         val deps = DefaultAndroidDittoDependencies(context)
-        /*
-        val d = Ditto(deps, DittoIdentity.OfflinePlayground(deps, APP_ID))
-        //    d.disableSyncWithV3()
-        //    d.setOfflineOnlyLicenseToken("o2d1c2VyX2lkbkRpdHRvU0VEZW1vT3JnZmV4cGlyeXgYMjAyNi0xMi0wMlQwNDo1OTo1OS45OTlaaXNpZ25hdHVyZXhYTDVMVk5YUUxoWXhHcUovUVBwT3BvZ29iZTE5dXBMcEk0a2hmWkhGRVdDelVtaWVTa0Nia3U5QXlPbWtyMCtleUZWREhJZmI5NDZrR01OcFBqMUlKL0E9PQ==")
-            // ── END OFFLINE ────────────────────────────────────────────────────────
-        */
         val d = Ditto(deps, DittoIdentity.OnlinePlayground(
             deps,
             appId = "2e9a634e-58fc-4919-b606-33a78369fbb9",
@@ -52,7 +49,7 @@ object AssetDittoManager {
             config.connect.websocketUrls.add("wss://6b1b5999.cloud.dittolive.app")
             config.enableAllPeerToPeer()
         }
-        ditto = d  // ← must happen BEFORE scope.launch
+        ditto = d
 
         scope.launch {
             try {
@@ -65,6 +62,20 @@ object AssetDittoManager {
         }
     }
 
+    /** Called by MainActivity's BroadcastReceiver with the raw DataWedge scan string. */
+    fun onScan(raw: String) {
+        lastScan.value = formatAsNsn(raw)
+    }
+
+    /**
+     * Converts any barcode into NSN format XXXX-XX-XXX-XXXX.
+     * Strips non-digits, pads/trims to 13 digits, then inserts dashes.
+     */
+    private fun formatAsNsn(raw: String): String {
+        val digits = raw.filter { it.isDigit() }.padEnd(13, '0').take(13)
+        return "${digits.substring(0, 4)}-${digits.substring(4, 6)}-${digits.substring(6, 9)}-${digits.substring(9, 13)}"
+    }
+
     private fun subscribeAssets() {
         val query = "SELECT * FROM assets ORDER BY createdAt DESC"
         val d = ditto ?: return
@@ -75,12 +86,12 @@ object AssetDittoManager {
                     @Suppress("UNCHECKED_CAST")
                     val doc = item.value as Map<String, Any?>
                     Asset(
-                        id          = doc["_id"] as? String ?: return@mapNotNull null,
-                        nsn         = doc["nsn"] as? String ?: "",
-                        condition   = doc["condition"] as? String ?: "Usable",
-                        notes       = doc["notes"] as? String ?: "",
-                        createdAt   = doc["createdAt"] as? String ?: "",
-                        deviceId    = doc["deviceId"] as? String ?: "",
+                        id               = doc["_id"] as? String ?: return@mapNotNull null,
+                        nsn              = doc["nsn"] as? String ?: "",
+                        condition        = doc["condition"] as? String ?: "Usable",
+                        notes            = doc["notes"] as? String ?: "",
+                        createdAt        = doc["createdAt"] as? String ?: "",
+                        deviceId         = doc["deviceId"] as? String ?: "",
                         photoJpegBase64s = (doc["photoJpegBase64s"] as? List<*>)?.filterIsInstance<String>()
                     )
                 } catch (e: Exception) {
